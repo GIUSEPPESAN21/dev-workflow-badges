@@ -1,0 +1,53 @@
+name: Mantener activas las apps de SAVA (copia extra)
+
+# Copia extra del robot de GIUSEPPESAN21/sava-web. GitHub se salta la mayoría de las
+# corridas programadas (dic 2026: ~8 %), así que cada repo con el robot suma corridas.
+# Usa siempre el script de sava-web: si cambias tools/despertar_apps.py allá, esta copia
+# lo toma sola en la siguiente corrida.
+
+on:
+  schedule:
+    - cron: "38 * * * *"     # cada hora en el minuto 38 (UTC), intercalado con sava-web (23) y OlaTata (53)
+  workflow_dispatch: {}       # botón "Run workflow" para correrlo a mano
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/mantener-activas.yml"
+
+permissions:
+  contents: read
+  actions: write   # solo para el último paso: mantener activo este robot
+
+concurrency:
+  group: mantener-activas
+  cancel-in-progress: false
+
+jobs:
+  despertar:
+    # Fijo en 24.04: Playwright 1.49 no soporta oficialmente ubuntu-latest (26.04).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: GIUSEPPESAN21/sava-web
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar navegador
+        run: |
+          pip install playwright==1.49.1
+          for i in 1 2 3; do
+            python -m playwright install --with-deps chromium && exit 0
+            echo "Intento $i falló; reintento en 30 s"; sleep 30
+          done
+          exit 1
+      - name: Despertar apps y verificar páginas de pago
+        run: python tools/despertar_apps.py
+      - name: Evitar que GitHub desactive este robot
+        # GitHub desactiva los flujos programados tras 60 días sin commits en el repo.
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/mantener-activas.yml/enable"
